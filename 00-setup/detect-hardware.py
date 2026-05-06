@@ -53,7 +53,9 @@ def detect_cpu() -> dict:
         except OSError:
             info["model"] = "unknown"
     elif sys_plat == "win32":
-        rc, out = run(["wmic", "cpu", "get", "Name,NumberOfCores", "/format:value"])
+        # Try PowerShell/CIM first (Windows 11 compatible)
+        rc, out = run(["powershell", "-Command",
+                       "(Get-CimInstance Win32_Processor | Select-Object -First 1 Name, NumberOfCores) | ForEach-Object { \"Name=\" + $_.Name + \"`nNumberOfCores=\" + $_.NumberOfCores }"])
         if rc == 0:
             for line in out.splitlines():
                 if line.startswith("Name="):
@@ -61,6 +63,16 @@ def detect_cpu() -> dict:
                 elif line.startswith("NumberOfCores="):
                     val = line.split("=", 1)[1].strip()
                     info["cores_physical"] = int(val) if val.isdigit() else None
+        # Fallback: wmic
+        if info.get("model", "unknown") == "unknown":
+            rc, out = run(["wmic", "cpu", "get", "Name,NumberOfCores", "/format:value"])
+            if rc == 0:
+                for line in out.splitlines():
+                    if line.startswith("Name="):
+                        info["model"] = line.split("=", 1)[1].strip()
+                    elif line.startswith("NumberOfCores="):
+                        val = line.split("=", 1)[1].strip()
+                        info["cores_physical"] = int(val) if val.isdigit() else None
     info.setdefault("model", "unknown")
     info.setdefault("cores_physical", info["cores_logical"])
     return info
@@ -80,6 +92,12 @@ def detect_ram_gb() -> float:
         except OSError:
             return 0.0
     if sys_plat == "win32":
+        # Try PowerShell first (works on Windows 11 where wmic is deprecated)
+        rc, out = run(["powershell", "-Command",
+                       "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"])
+        if rc == 0 and out.strip().isdigit():
+            return round(int(out.strip()) / 1024**3, 1)
+        # Fallback: wmic (older Windows)
         rc, out = run(["wmic", "computersystem", "get", "TotalPhysicalMemory", "/format:value"])
         for line in out.splitlines():
             if line.startswith("TotalPhysicalMemory="):
